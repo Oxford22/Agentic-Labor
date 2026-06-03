@@ -202,6 +202,53 @@ def test_graph_aborts_after_max_replans():
     assert "unable to resolve" in result["final_answer"]
 
 
+def test_graph_replans_when_dispatch_instruction_missing():
+    """A valid worker without an instruction must not enter a noop dispatch loop."""
+
+    scripts = {
+        "orch": [
+            json.dumps({
+                "facts": [],
+                "guesses": [],
+                "plan": ["[procurement] verify PO match"],
+            }),
+            json.dumps({
+                "is_request_satisfied": False,
+                "is_in_loop": False,
+                "is_progress_being_made": True,
+                "next_speaker": "procurement",
+                "instruction_or_question": None,
+                "final_answer": None,
+                "reasoning": "worker chosen but instruction omitted",
+            }),
+            json.dumps({
+                "facts": ["instruction was missing"],
+                "guesses": [],
+                "plan": ["[finance] synthesize from available context"],
+            }),
+            json.dumps({
+                "is_request_satisfied": True,
+                "is_in_loop": False,
+                "is_progress_being_made": True,
+                "next_speaker": None,
+                "instruction_or_question": None,
+                "final_answer": "Replanned after missing dispatch instruction.",
+                "reasoning": "replan avoided noop dispatch",
+            }),
+        ],
+    }
+    router = _build_router(scripts)
+    orch = Orchestrator(router=router, workers=_registry())
+    graph = build_graph(orch)
+
+    result = graph.invoke({"task": "check invoice 1187", "transcript": []})
+
+    assert result["final_answer"] == "Replanned after missing dispatch instruction."
+    assert result["replan_count"] == 1
+    assert result["task_ledger"].revision == 1
+    assert result["transcript"] == []
+
+
 def test_putsch_registry_has_seven_specialists():
     from swarm import build_putsch_registry
 
