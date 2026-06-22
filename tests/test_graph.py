@@ -166,6 +166,52 @@ def test_graph_replan_then_complete():
     assert "finance" in speakers
 
 
+def test_graph_replans_when_progress_lacks_instruction():
+    """A named worker without an instruction is not a dispatchable target."""
+
+    scripts = {
+        "orch": [
+            json.dumps({
+                "facts": ["invoice 1187 overdue"],
+                "guesses": [],
+                "plan": ["[procurement] verify PO match"],
+            }),
+            json.dumps({
+                "is_request_satisfied": False,
+                "is_in_loop": False,
+                "is_progress_being_made": True,
+                "next_speaker": "procurement",
+                "instruction_or_question": None,
+                "final_answer": None,
+                "reasoning": "need procurement but omitted the task",
+            }),
+            json.dumps({
+                "facts": ["progress ledger omitted the procurement instruction"],
+                "guesses": [],
+                "plan": ["[finance] answer from known AP data"],
+            }),
+            json.dumps({
+                "is_request_satisfied": True,
+                "is_in_loop": False,
+                "is_progress_being_made": True,
+                "next_speaker": None,
+                "instruction_or_question": None,
+                "final_answer": "AP entry confirms posting. Hold dunning.",
+                "reasoning": "replanned around malformed dispatch target",
+            }),
+        ],
+    }
+    router = _build_router(scripts)
+    orch = Orchestrator(router=router, workers=_registry())
+    graph = build_graph(orch)
+
+    result = graph.invoke({"task": "check invoice 1187", "transcript": []})
+
+    assert result["final_answer"] == "AP entry confirms posting. Hold dunning."
+    assert result["replan_count"] == 1
+    assert result["transcript"] == []
+
+
 def test_graph_aborts_after_max_replans():
     """If replans exhaust without success, the graph still terminates via finalize.
 
