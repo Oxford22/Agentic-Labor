@@ -166,6 +166,69 @@ def test_graph_replan_then_complete():
     assert "finance" in speakers
 
 
+def test_graph_replans_when_dispatch_instruction_missing():
+    """A worker name without an instruction is not dispatchable.
+
+    Without this guard the graph routes to dispatch, dispatch_worker returns no
+    state update, and the next progress step sees the same transcript again.
+    """
+
+    scripts = {
+        "orch": [
+            json.dumps({
+                "facts": [],
+                "guesses": [],
+                "plan": ["[procurement] verify PO match"],
+            }),
+            json.dumps({
+                "is_request_satisfied": False,
+                "is_in_loop": False,
+                "is_progress_being_made": True,
+                "next_speaker": "procurement",
+                "instruction_or_question": None,
+                "final_answer": None,
+                "reasoning": "selected worker but omitted request",
+            }),
+            json.dumps({
+                "facts": ["progress ledger omitted the worker instruction"],
+                "guesses": [],
+                "plan": ["[finance] check AP open item by invoice number"],
+            }),
+            json.dumps({
+                "is_request_satisfied": False,
+                "is_in_loop": False,
+                "is_progress_being_made": True,
+                "next_speaker": "finance",
+                "instruction_or_question": "Look up invoice 1187 in AP.",
+                "final_answer": None,
+                "reasoning": "new worker has complete instruction",
+            }),
+            json.dumps({
+                "is_request_satisfied": True,
+                "is_in_loop": False,
+                "is_progress_being_made": True,
+                "next_speaker": None,
+                "instruction_or_question": None,
+                "final_answer": "AP entry confirms posting. Hold dunning.",
+                "reasoning": "found via finance",
+            }),
+        ],
+        "fin": ["Invoice 1187 posted on 2025-04-02 against vendor DE842791."],
+    }
+
+    router = _build_router(scripts)
+    orch = Orchestrator(router=router, workers=_registry())
+    graph = build_graph(orch)
+
+    result = graph.invoke({"task": "check invoice 1187", "transcript": []})
+
+    assert "Hold dunning" in result["final_answer"]
+    assert result["task_ledger"].revision == 1
+    speakers = [speaker for speaker, _ in result["transcript"]]
+    assert "procurement" not in speakers
+    assert "finance" in speakers
+
+
 def test_graph_aborts_after_max_replans():
     """If replans exhaust without success, the graph still terminates via finalize.
 
