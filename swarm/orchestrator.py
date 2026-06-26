@@ -156,7 +156,8 @@ class Orchestrator:
         has_valid_speaker = bool(
             progress.next_speaker and self.workers.has(progress.next_speaker)
         )
-        if not stalled and has_valid_speaker:
+        has_instruction = bool(progress.instruction_or_question)
+        if not stalled and has_valid_speaker and has_instruction:
             return "dispatch"
         # Either stalled or no usable next speaker - try a replan, unless the
         # budget is exhausted, in which case synthesize what we have.
