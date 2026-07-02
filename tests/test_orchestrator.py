@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from swarm.ledger import ProgressLedger, TaskLedger
 
 
@@ -205,6 +207,19 @@ def test_route_to_replan_when_speaker_unknown(orchestrator_factory):
     state = {
         "progress_ledger": ProgressLedger(
             **_progress(next_speaker="hallucinated_worker")
+        ),
+        "stall_count": 0,
+        "replan_count": 0,
+    }
+    assert orch.route_after_progress(state) == "replan"
+
+
+@pytest.mark.parametrize("instruction", [None, "", "   "])
+def test_route_to_replan_when_instruction_missing(orchestrator_factory, instruction):
+    orch = orchestrator_factory({})
+    state = {
+        "progress_ledger": ProgressLedger(
+            **_progress(instruction_or_question=instruction)
         ),
         "stall_count": 0,
         "replan_count": 0,
