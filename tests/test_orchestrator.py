@@ -38,6 +38,7 @@ def test_init_task_ledger_parses_json(orchestrator_factory):
     assert out["task_ledger"].facts == ["invoice 1187 exists"]
     assert out["task_ledger"].plan[0].startswith("[procurement]")
     assert out["stall_count"] == 0
+    assert out["inner_turn_count"] == 0
     assert out["replan_count"] == 0
 
 
@@ -59,6 +60,7 @@ def test_progress_resets_stall_on_progress(orchestrator_factory):
         "transcript": [],
     })
     assert out["stall_count"] == 0
+    assert out["inner_turn_count"] == 1
     assert out["progress_ledger"].next_speaker == "procurement"
 
 
@@ -106,6 +108,7 @@ def test_replan_increments_counter_and_resets_stall(orchestrator_factory):
     assert out["task_ledger"].revision == 1
     assert out["task_ledger"].plan == ["[finance] try a different angle"]
     assert out["stall_count"] == 0
+    assert out["inner_turn_count"] == 0
     assert out["replan_count"] == 1
 
 
@@ -172,6 +175,17 @@ def test_route_to_replan_when_stalled(orchestrator_factory):
     assert orch.route_after_progress(state) == "replan"
 
 
+def test_route_to_replan_when_inner_turn_budget_exhausted(orchestrator_factory):
+    orch = orchestrator_factory({}, max_inner_turns=3)
+    state = {
+        "progress_ledger": ProgressLedger(**_progress()),
+        "stall_count": 0,
+        "inner_turn_count": 3,
+        "replan_count": 0,
+    }
+    assert orch.route_after_progress(state) == "replan"
+
+
 def test_route_to_finalize_when_replans_exhausted(orchestrator_factory):
     orch = orchestrator_factory({})
     state = {
@@ -179,6 +193,19 @@ def test_route_to_finalize_when_replans_exhausted(orchestrator_factory):
             **_progress(is_in_loop=True, is_progress_being_made=False)
         ),
         "stall_count": 2,
+        "replan_count": 2,
+    }
+    assert orch.route_after_progress(state) == "finalize"
+
+
+def test_route_to_finalize_when_inner_turn_budget_and_replans_exhausted(
+    orchestrator_factory,
+):
+    orch = orchestrator_factory({}, max_inner_turns=3)
+    state = {
+        "progress_ledger": ProgressLedger(**_progress()),
+        "stall_count": 0,
+        "inner_turn_count": 3,
         "replan_count": 2,
     }
     assert orch.route_after_progress(state) == "finalize"

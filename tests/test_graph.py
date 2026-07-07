@@ -202,6 +202,48 @@ def test_graph_aborts_after_max_replans():
     assert "unable to resolve" in result["final_answer"]
 
 
+def test_graph_aborts_when_progress_claims_never_end():
+    """A hard inner-turn budget bounds repeated dispatches despite claimed progress."""
+
+    progressing = json.dumps({
+        "is_request_satisfied": False,
+        "is_in_loop": False,
+        "is_progress_being_made": True,
+        "next_speaker": "procurement",
+        "instruction_or_question": "Try another lookup.",
+        "final_answer": None,
+        "reasoning": "still advancing",
+    })
+    scripts = {
+        "orch": [
+            json.dumps({"facts": [], "guesses": [], "plan": ["[procurement] retry"]}),
+            progressing,
+            progressing,
+            progressing,
+            "Best-effort answer after bounded investigation.",
+        ],
+        "proc": [
+            "Lookup returned no decisive result.",
+            "Second lookup also returned no decisive result.",
+        ],
+    }
+    router = _build_router(scripts)
+    orch = Orchestrator(
+        router=router,
+        workers=_registry(),
+        max_inner_turns=3,
+        max_replans=0,
+    )
+    graph = build_graph(orch)
+
+    result = graph.invoke({"task": "check invoice 1187", "transcript": []})
+
+    assert result["final_answer"] == "Best-effort answer after bounded investigation."
+    assert result["inner_turn_count"] == 3
+    assert result["replan_count"] == 0
+    assert [speaker for speaker, _ in result["transcript"]].count("procurement") == 2
+
+
 def test_putsch_registry_has_seven_specialists():
     from swarm import build_putsch_registry
 
