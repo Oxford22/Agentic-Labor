@@ -50,5 +50,6 @@ class SwarmCrew(Crew):
                 "task_ledger": result.get("task_ledger"),
                 "replan_count": result.get("replan_count", 0),
                 "stall_count": result.get("stall_count", 0),
+                "inner_turn_count": result.get("inner_turn_count", 0),
             },
         )

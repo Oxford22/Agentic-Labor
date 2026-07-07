@@ -39,14 +39,17 @@ class Orchestrator:
     """The supervisor agent.
 
     `max_stalls_before_replan` controls how many consecutive non-progress
-    inner-loop steps trigger an outer-loop replan. `max_replans` caps how
-    many times the outer loop will rebuild the ledger before giving up.
+    inner-loop steps trigger an outer-loop replan. `max_inner_turns` caps
+    a single inner loop even if the model keeps claiming progress.
+    `max_replans` caps how many times the outer loop will rebuild the
+    ledger before giving up.
     """
 
     router: ModelRouter
     workers: WorkerRegistry
     role: str = "orchestrator"
     max_stalls_before_replan: int = 2
+    max_inner_turns: int = 12
     max_replans: int = 2
 
     def _model(self):
@@ -71,6 +74,7 @@ class Orchestrator:
         return {
             "task_ledger": ledger,
             "stall_count": 0,
+            "inner_turn_count": 0,
             "replan_count": 0,
             "transcript": list(state.get("transcript", [])),
         }
@@ -90,6 +94,7 @@ class Orchestrator:
         return {
             "task_ledger": ledger,
             "stall_count": 0,
+            "inner_turn_count": 0,
             "replan_count": state.get("replan_count", 0) + 1,
         }
 
@@ -111,7 +116,11 @@ class Orchestrator:
             stall += 1
         else:
             stall = 0
-        return {"progress_ledger": progress, "stall_count": stall}
+        return {
+            "progress_ledger": progress,
+            "stall_count": stall,
+            "inner_turn_count": state.get("inner_turn_count", 0) + 1,
+        }
 
     # ----- dispatch -----
 
@@ -153,13 +162,17 @@ class Orchestrator:
             return "finalize"
 
         stalled = state.get("stall_count", 0) >= self.max_stalls_before_replan
+        inner_budget_exhausted = (
+            state.get("inner_turn_count", 0) >= self.max_inner_turns
+        )
         has_valid_speaker = bool(
             progress.next_speaker and self.workers.has(progress.next_speaker)
         )
-        if not stalled and has_valid_speaker:
+        if not stalled and not inner_budget_exhausted and has_valid_speaker:
             return "dispatch"
-        # Either stalled or no usable next speaker - try a replan, unless the
-        # budget is exhausted, in which case synthesize what we have.
+        # Either stalled, over budget, or no usable next speaker - try a
+        # replan, unless the budget is exhausted, in which case synthesize
+        # what we have.
         if state.get("replan_count", 0) >= self.max_replans:
             return "finalize"
         return "replan"
