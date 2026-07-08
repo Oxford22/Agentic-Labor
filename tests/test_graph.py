@@ -166,6 +166,52 @@ def test_graph_replan_then_complete():
     assert "finance" in speakers
 
 
+def test_graph_replans_on_incomplete_dispatch_target():
+    """A valid speaker without an instruction must not enter the dispatch loop."""
+
+    scripts = {
+        "orch": [
+            json.dumps({
+                "facts": [],
+                "guesses": [],
+                "plan": ["[procurement] verify PO match"],
+            }),
+            json.dumps({
+                "is_request_satisfied": False,
+                "is_in_loop": False,
+                "is_progress_being_made": True,
+                "next_speaker": "procurement",
+                "instruction_or_question": None,
+                "final_answer": None,
+                "reasoning": "speaker selected but no actionable ask",
+            }),
+            json.dumps({
+                "facts": ["missing instruction from progress ledger"],
+                "guesses": [],
+                "plan": ["[finance] synthesize from available context"],
+            }),
+            json.dumps({
+                "is_request_satisfied": True,
+                "is_in_loop": False,
+                "is_progress_being_made": True,
+                "next_speaker": None,
+                "instruction_or_question": None,
+                "final_answer": "Completed after replan.",
+                "reasoning": "replanned around incomplete dispatch target",
+            }),
+        ],
+    }
+    router = _build_router(scripts)
+    orch = Orchestrator(router=router, workers=_registry())
+    graph = build_graph(orch)
+
+    result = graph.invoke({"task": "check invoice 1187", "transcript": []})
+
+    assert result["final_answer"] == "Completed after replan."
+    assert result["replan_count"] == 1
+    assert result["transcript"] == []
+
+
 def test_graph_aborts_after_max_replans():
     """If replans exhaust without success, the graph still terminates via finalize.
 
@@ -200,6 +246,48 @@ def test_graph_aborts_after_max_replans():
 
     assert result["replan_count"] == 1
     assert "unable to resolve" in result["final_answer"]
+
+
+def test_graph_aborts_when_progress_claims_never_end():
+    """A hard inner-turn budget bounds repeated dispatches despite claimed progress."""
+
+    progressing = json.dumps({
+        "is_request_satisfied": False,
+        "is_in_loop": False,
+        "is_progress_being_made": True,
+        "next_speaker": "procurement",
+        "instruction_or_question": "Try another lookup.",
+        "final_answer": None,
+        "reasoning": "still advancing",
+    })
+    scripts = {
+        "orch": [
+            json.dumps({"facts": [], "guesses": [], "plan": ["[procurement] retry"]}),
+            progressing,
+            progressing,
+            progressing,
+            "Best-effort answer after bounded investigation.",
+        ],
+        "proc": [
+            "Lookup returned no decisive result.",
+            "Second lookup also returned no decisive result.",
+        ],
+    }
+    router = _build_router(scripts)
+    orch = Orchestrator(
+        router=router,
+        workers=_registry(),
+        max_inner_turns=3,
+        max_replans=0,
+    )
+    graph = build_graph(orch)
+
+    result = graph.invoke({"task": "check invoice 1187", "transcript": []})
+
+    assert result["final_answer"] == "Best-effort answer after bounded investigation."
+    assert result["inner_turn_count"] == 3
+    assert result["replan_count"] == 0
+    assert [speaker for speaker, _ in result["transcript"]].count("procurement") == 2
 
 
 def test_putsch_registry_has_seven_specialists():

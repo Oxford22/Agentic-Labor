@@ -38,6 +38,7 @@ def test_init_task_ledger_parses_json(orchestrator_factory):
     assert out["task_ledger"].facts == ["invoice 1187 exists"]
     assert out["task_ledger"].plan[0].startswith("[procurement]")
     assert out["stall_count"] == 0
+    assert out["inner_turn_count"] == 0
     assert out["replan_count"] == 0
 
 
@@ -59,6 +60,7 @@ def test_progress_resets_stall_on_progress(orchestrator_factory):
         "transcript": [],
     })
     assert out["stall_count"] == 0
+    assert out["inner_turn_count"] == 1
     assert out["progress_ledger"].next_speaker == "procurement"
 
 
@@ -106,6 +108,7 @@ def test_replan_increments_counter_and_resets_stall(orchestrator_factory):
     assert out["task_ledger"].revision == 1
     assert out["task_ledger"].plan == ["[finance] try a different angle"]
     assert out["stall_count"] == 0
+    assert out["inner_turn_count"] == 0
     assert out["replan_count"] == 1
 
 
@@ -134,6 +137,29 @@ def test_dispatch_appends_two_transcript_entries(orchestrator_factory):
     )
 
 
+def test_dispatch_trims_instruction(orchestrator_factory):
+    orch = orchestrator_factory({
+        "proc": ["PO 4500017722 verified; total matches invoice."],
+    })
+    progress = ProgressLedger(
+        is_request_satisfied=False,
+        is_in_loop=False,
+        is_progress_being_made=True,
+        next_speaker="procurement",
+        instruction_or_question="  Pull PO 4500017722.  ",
+        reasoning="",
+    )
+    out = orch.dispatch_worker({
+        "task": "x",
+        "progress_ledger": progress,
+        "transcript": [],
+    })
+    assert out["transcript"][0] == (
+        "orchestrator",
+        "-> procurement: Pull PO 4500017722.",
+    )
+
+
 def test_dispatch_is_noop_when_no_next_speaker(orchestrator_factory):
     orch = orchestrator_factory({})
     progress = ProgressLedger(
@@ -158,6 +184,41 @@ def test_route_to_dispatch_when_progressing(orchestrator_factory):
         "replan_count": 0,
     }
     assert orch.route_after_progress(state) == "dispatch"
+
+
+def test_route_to_replan_when_instruction_missing(orchestrator_factory):
+    orch = orchestrator_factory({})
+    state = {
+        "progress_ledger": ProgressLedger(
+            **_progress(instruction_or_question=None)
+        ),
+        "stall_count": 0,
+        "replan_count": 0,
+    }
+    assert orch.route_after_progress(state) == "replan"
+
+
+def test_route_to_replan_when_instruction_blank(orchestrator_factory):
+    orch = orchestrator_factory({})
+    state = {
+        "progress_ledger": ProgressLedger(
+            **_progress(instruction_or_question="   ")
+        ),
+        "stall_count": 0,
+        "replan_count": 0,
+    }
+    assert orch.route_after_progress(state) == "replan"
+
+
+def test_route_to_replan_when_inner_turn_budget_exhausted(orchestrator_factory):
+    orch = orchestrator_factory({}, max_inner_turns=2)
+    state = {
+        "progress_ledger": ProgressLedger(**_progress()),
+        "stall_count": 0,
+        "inner_turn_count": 2,
+        "replan_count": 0,
+    }
+    assert orch.route_after_progress(state) == "replan"
 
 
 def test_route_to_replan_when_stalled(orchestrator_factory):
