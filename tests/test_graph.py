@@ -202,6 +202,45 @@ def test_graph_aborts_after_max_replans():
     assert "unable to resolve" in result["final_answer"]
 
 
+def test_graph_replans_when_speaker_has_no_instruction():
+    """A worker name without an instruction cannot be dispatched and must terminate."""
+
+    incomplete_dispatch = json.dumps({
+        "is_request_satisfied": False,
+        "is_in_loop": False,
+        "is_progress_being_made": True,
+        "next_speaker": "procurement",
+        "instruction_or_question": None,
+        "final_answer": None,
+        "reasoning": "selected worker but omitted instruction",
+    })
+    replan = json.dumps({
+        "facts": [],
+        "guesses": [],
+        "plan": ["[procurement] retry with a concrete question"],
+    })
+    initial = json.dumps({"facts": [], "guesses": [], "plan": ["[procurement] first"]})
+    final_msg = "Best-effort answer: unable to dispatch without instructions."
+
+    scripts = {
+        "orch": [initial, incomplete_dispatch, replan, incomplete_dispatch, final_msg]
+    }
+    router = _build_router(scripts)
+    orch = Orchestrator(
+        router=router,
+        workers=_registry(),
+        max_stalls_before_replan=2,
+        max_replans=1,
+    )
+    graph = build_graph(orch)
+
+    result = graph.invoke({"task": "check invoice 1187", "transcript": []})
+
+    assert result["replan_count"] == 1
+    assert result["transcript"] == []
+    assert "unable to dispatch" in result["final_answer"]
+
+
 def test_putsch_registry_has_seven_specialists():
     from swarm import build_putsch_registry
 
