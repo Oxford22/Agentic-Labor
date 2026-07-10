@@ -202,6 +202,70 @@ def test_graph_aborts_after_max_replans():
     assert "unable to resolve" in result["final_answer"]
 
 
+def test_graph_does_not_dispatch_with_missing_instruction():
+    """A valid worker name without an instruction must not cycle through dispatch."""
+
+    initial = json.dumps({"facts": [], "guesses": [], "plan": ["[procurement] first"]})
+    incomplete_dispatch = json.dumps({
+        "is_request_satisfied": False,
+        "is_in_loop": False,
+        "is_progress_being_made": True,
+        "next_speaker": "procurement",
+        "instruction_or_question": None,
+        "final_answer": None,
+        "reasoning": "missing instruction",
+    })
+    final_msg = "Best-effort answer: unable to dispatch incomplete worker request."
+
+    scripts = {"orch": [initial, incomplete_dispatch, final_msg]}
+    router = _build_router(scripts)
+    orch = Orchestrator(router=router, workers=_registry(), max_replans=0)
+    graph = build_graph(orch)
+
+    result = graph.invoke({"task": "check invoice 1187", "transcript": []})
+
+    assert "unable to dispatch" in result["final_answer"]
+    assert result.get("transcript", []) == []
+    proc_model = router.for_role("procurement")
+    assert proc_model.received == []
+
+
+def test_graph_aborts_when_progressing_inner_loop_exceeds_budget():
+    """Repeated valid dispatches still terminate before LangGraph recursion failure."""
+
+    initial = json.dumps({"facts": [], "guesses": [], "plan": ["[procurement] first"]})
+    keep_dispatching = json.dumps({
+        "is_request_satisfied": False,
+        "is_in_loop": False,
+        "is_progress_being_made": True,
+        "next_speaker": "procurement",
+        "instruction_or_question": "Retry the same lookup.",
+        "final_answer": None,
+        "reasoning": "claims progress",
+    })
+    final_msg = "Best-effort answer: stopped after repeated worker dispatches."
+
+    scripts = {
+        "orch": [initial, keep_dispatching, keep_dispatching, final_msg],
+        "proc": ["No PO found."],
+    }
+    router = _build_router(scripts)
+    orch = Orchestrator(
+        router=router,
+        workers=_registry(),
+        max_inner_turns=2,
+        max_replans=0,
+    )
+    graph = build_graph(orch)
+
+    result = graph.invoke({"task": "check invoice 1187", "transcript": []})
+
+    assert "stopped after repeated" in result["final_answer"]
+    assert result["inner_turn_count"] == 2
+    proc_model = router.for_role("procurement")
+    assert len(proc_model.received) == 1
+
+
 def test_putsch_registry_has_seven_specialists():
     from swarm import build_putsch_registry
 
