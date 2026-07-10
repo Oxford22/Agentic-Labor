@@ -21,5 +21,6 @@ class SwarmState(TypedDict, total=False):
     progress_ledger: Optional[ProgressLedger]
     transcript: List[TranscriptEntry]
     stall_count: int
+    inner_turn_count: int
     replan_count: int
     final_answer: Optional[str]
