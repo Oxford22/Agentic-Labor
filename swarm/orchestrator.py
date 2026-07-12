@@ -47,6 +47,7 @@ class Orchestrator:
     workers: WorkerRegistry
     role: str = "orchestrator"
     max_stalls_before_replan: int = 2
+    max_inner_turns: int = 3
     max_replans: int = 2
 
     def _model(self):
@@ -71,6 +72,7 @@ class Orchestrator:
         return {
             "task_ledger": ledger,
             "stall_count": 0,
+            "inner_turn_count": 0,
             "replan_count": 0,
             "transcript": list(state.get("transcript", [])),
         }
@@ -90,6 +92,7 @@ class Orchestrator:
         return {
             "task_ledger": ledger,
             "stall_count": 0,
+            "inner_turn_count": 0,
             "replan_count": state.get("replan_count", 0) + 1,
         }
 
@@ -117,17 +120,22 @@ class Orchestrator:
 
     def dispatch_worker(self, state: SwarmState) -> dict:
         progress = state["progress_ledger"]
-        if not progress.next_speaker or not progress.instruction_or_question:
+        target = self._dispatch_target(progress)
+        if target is None:
             return {}
-        worker = self.workers.get(progress.next_speaker)
-        reply = worker.invoke(self.router, progress.instruction_or_question)
+        worker_name, instruction = target
+        worker = self.workers.get(worker_name)
+        reply = worker.invoke(self.router, instruction)
         transcript = list(state.get("transcript", []))
         transcript.append((
             "orchestrator",
-            f"-> {worker.name}: {progress.instruction_or_question}",
+            f"-> {worker.name}: {instruction}",
         ))
         transcript.append((worker.name, reply))
-        return {"transcript": transcript}
+        return {
+            "transcript": transcript,
+            "inner_turn_count": state.get("inner_turn_count", 0) + 1,
+        }
 
     # ----- finalize -----
 
@@ -153,16 +161,24 @@ class Orchestrator:
             return "finalize"
 
         stalled = state.get("stall_count", 0) >= self.max_stalls_before_replan
-        has_valid_speaker = bool(
-            progress.next_speaker and self.workers.has(progress.next_speaker)
+        inner_budget_exhausted = (
+            state.get("inner_turn_count", 0) >= self.max_inner_turns
         )
-        if not stalled and has_valid_speaker:
+        has_dispatch_target = self._dispatch_target(progress) is not None
+        if not stalled and not inner_budget_exhausted and has_dispatch_target:
             return "dispatch"
         # Either stalled or no usable next speaker - try a replan, unless the
         # budget is exhausted, in which case synthesize what we have.
         if state.get("replan_count", 0) >= self.max_replans:
             return "finalize"
         return "replan"
+
+    def _dispatch_target(self, progress: ProgressLedger) -> tuple[str, str] | None:
+        worker_name = progress.next_speaker
+        instruction = (progress.instruction_or_question or "").strip()
+        if not worker_name or not instruction or not self.workers.has(worker_name):
+            return None
+        return worker_name, instruction
 
 
 def _format_transcript(transcript: Iterable[TranscriptEntry]) -> str:
