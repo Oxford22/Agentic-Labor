@@ -106,6 +106,7 @@ def test_replan_increments_counter_and_resets_stall(orchestrator_factory):
     assert out["task_ledger"].revision == 1
     assert out["task_ledger"].plan == ["[finance] try a different angle"]
     assert out["stall_count"] == 0
+    assert out["inner_turn_count"] == 0
     assert out["replan_count"] == 1
 
 
@@ -125,12 +126,36 @@ def test_dispatch_appends_two_transcript_entries(orchestrator_factory):
         "task": "x",
         "progress_ledger": progress,
         "transcript": [],
+        "inner_turn_count": 1,
     })
     assert len(out["transcript"]) == 2
     assert out["transcript"][0][0] == "orchestrator"
     assert out["transcript"][1] == (
         "procurement",
         "PO 4500017722 verified; total matches invoice.",
+    )
+    assert out["inner_turn_count"] == 2
+
+
+def test_dispatch_trims_instruction(orchestrator_factory):
+    orch = orchestrator_factory({
+        "proc": ["PO 4500017722 verified; total matches invoice."],
+    })
+    progress = ProgressLedger(
+        is_request_satisfied=False,
+        is_in_loop=False,
+        is_progress_being_made=True,
+        next_speaker="procurement",
+        instruction_or_question="  Pull PO 4500017722.  ",
+        reasoning="",
+    )
+    out = orch.dispatch_worker({
+        "task": "x",
+        "progress_ledger": progress,
+        "transcript": [],
+    })
+    assert out["transcript"][0] == (
+        "orchestrator", "-> procurement: Pull PO 4500017722.",
     )
 
 
@@ -160,6 +185,18 @@ def test_route_to_dispatch_when_progressing(orchestrator_factory):
     assert orch.route_after_progress(state) == "dispatch"
 
 
+def test_route_to_replan_when_instruction_missing(orchestrator_factory):
+    orch = orchestrator_factory({})
+    state = {
+        "progress_ledger": ProgressLedger(
+            **_progress(instruction_or_question="   ")
+        ),
+        "stall_count": 0,
+        "replan_count": 0,
+    }
+    assert orch.route_after_progress(state) == "replan"
+
+
 def test_route_to_replan_when_stalled(orchestrator_factory):
     orch = orchestrator_factory({})
     state = {
@@ -179,6 +216,28 @@ def test_route_to_finalize_when_replans_exhausted(orchestrator_factory):
             **_progress(is_in_loop=True, is_progress_being_made=False)
         ),
         "stall_count": 2,
+        "replan_count": 2,
+    }
+    assert orch.route_after_progress(state) == "finalize"
+
+
+def test_route_to_replan_when_inner_turn_budget_exhausted(orchestrator_factory):
+    orch = orchestrator_factory({}, max_inner_turns=2)
+    state = {
+        "progress_ledger": ProgressLedger(**_progress()),
+        "stall_count": 0,
+        "inner_turn_count": 2,
+        "replan_count": 0,
+    }
+    assert orch.route_after_progress(state) == "replan"
+
+
+def test_route_to_finalize_when_budget_and_replans_exhausted(orchestrator_factory):
+    orch = orchestrator_factory({}, max_inner_turns=2)
+    state = {
+        "progress_ledger": ProgressLedger(**_progress()),
+        "stall_count": 0,
+        "inner_turn_count": 2,
         "replan_count": 2,
     }
     assert orch.route_after_progress(state) == "finalize"
