@@ -50,6 +50,20 @@ def test_init_strips_markdown_fence(orchestrator_factory):
     assert out["task_ledger"].plan == ["[procurement] step"]
 
 
+def test_init_ignores_task_echoed_by_model(orchestrator_factory):
+    payload = {
+        "task": "model-restated task",
+        "facts": [],
+        "guesses": [],
+        "plan": ["[procurement] step"],
+    }
+    orch = orchestrator_factory({"orch": [json.dumps(payload)]})
+
+    out = orch.init_task_ledger({"task": "original user task"})
+
+    assert out["task_ledger"].task == "original user task"
+
+
 def test_progress_resets_stall_on_progress(orchestrator_factory):
     orch = orchestrator_factory({"orch": [json.dumps(_progress())]})
     out = orch.update_progress_ledger({
@@ -107,6 +121,33 @@ def test_replan_increments_counter_and_resets_stall(orchestrator_factory):
     assert out["task_ledger"].plan == ["[finance] try a different angle"]
     assert out["stall_count"] == 0
     assert out["replan_count"] == 1
+
+
+def test_replan_ignores_task_and_revision_echoed_by_model(orchestrator_factory):
+    orch = orchestrator_factory({
+        "orch": [json.dumps({
+            "task": "model-restated task",
+            "facts": ["learned X"],
+            "guesses": [],
+            "plan": ["[finance] try a different angle"],
+            "revision": 99,
+        })],
+    })
+
+    out = orch.replan_task_ledger({
+        "task": "original user task",
+        "task_ledger": TaskLedger(
+            task="original user task",
+            revision=2,
+            plan=["[procurement] old"],
+        ),
+        "stall_count": 2,
+        "replan_count": 2,
+        "transcript": [],
+    })
+
+    assert out["task_ledger"].task == "original user task"
+    assert out["task_ledger"].revision == 3
 
 
 def test_dispatch_appends_two_transcript_entries(orchestrator_factory):
