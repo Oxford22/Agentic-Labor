@@ -67,7 +67,7 @@ class Orchestrator:
             worker_manifest=self.workers.manifest(),
         )
         data = self._ask_json(prompt)
-        ledger = TaskLedger(task=state["task"], **data)
+        ledger = TaskLedger(**{**data, "task": state["task"]})
         return {
             "task_ledger": ledger,
             "stall_count": 0,
@@ -86,7 +86,11 @@ class Orchestrator:
         )
         data = self._ask_json(prompt)
         revision = (current.revision + 1) if current else 1
-        ledger = TaskLedger(task=state["task"], revision=revision, **data)
+        ledger = TaskLedger(**{
+            **data,
+            "task": state["task"],
+            "revision": revision,
+        })
         return {
             "task_ledger": ledger,
             "stall_count": 0,
