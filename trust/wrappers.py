@@ -32,7 +32,9 @@ class Source(str, Enum):
 
 
 _OPEN_TAG_RE = re.compile(r"<\s*external_content\b[^>]*>", re.IGNORECASE)
-_CLOSE_TAG_RE = re.compile(r"<\s*/\s*external_content\s*>", re.IGNORECASE)
+# Match any close-tag shape (`>`, `/>`, junk before `>`, null/ZW chars), but
+# require a word boundary so already-defanged `_NESTED` markers are left alone.
+_CLOSE_TAG_RE = re.compile(r"<\s*/\s*external_content\b[^>]*>", re.IGNORECASE)
 
 
 def wrap_external(source: Union[Source, str], content: str) -> str:
@@ -41,6 +43,9 @@ def wrap_external(source: Union[Source, str], content: str) -> str:
     Any nested `<external_content>` or `</external_content>` tags inside
     `content` are defanged to `_NESTED` variants so an attacker cannot
     close the envelope mid-payload and smuggle directives after it.
+    Variants such as `</external_content/>` and `</external_content/ >`
+    are also defanged; those used to escape the stricter whitespace-only
+    close-tag matcher.
     """
 
     safe = _OPEN_TAG_RE.sub("<external_content_NESTED>", content)
