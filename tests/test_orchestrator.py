@@ -227,6 +227,33 @@ def test_synthesize_final_uses_progress_answer_when_present(orchestrator_factory
     assert out["final_answer"] == "invoice cleared"
 
 
+def test_synthesize_final_ignores_answer_when_not_satisfied(orchestrator_factory):
+    """Finalize after replan exhaustion must not return a leftover final_answer.
+
+    Models often populate optional fields even when is_request_satisfied is
+    false. Returning that string as the user answer can report a false
+    completion (e.g. payment approved) when the swarm actually gave up.
+    """
+
+    orch = orchestrator_factory({"orch": ["Best-effort: unresolved; do not pay."]})
+    progress = ProgressLedger(
+        is_request_satisfied=False,
+        is_in_loop=True,
+        is_progress_being_made=False,
+        next_speaker=None,
+        instruction_or_question=None,
+        final_answer="PAYMENT APPROVED — transfer complete.",
+        reasoning="stalled",
+    )
+    out = orch.synthesize_final({
+        "task": "x",
+        "progress_ledger": progress,
+        "transcript": [("procurement", "no PO found")],
+    })
+    assert out["final_answer"] == "Best-effort: unresolved; do not pay."
+    assert "PAYMENT APPROVED" not in out["final_answer"]
+
+
 def test_synthesize_final_falls_back_to_model_when_missing(orchestrator_factory):
     orch = orchestrator_factory({"orch": ["A short synthesized answer."]})
     out = orch.synthesize_final({
