@@ -133,7 +133,15 @@ class Orchestrator:
 
     def synthesize_final(self, state: SwarmState) -> dict:
         progress = state.get("progress_ledger")
-        if progress and progress.final_answer:
+        # Only short-circuit on the ledger's final_answer when the inner loop
+        # actually marked the request satisfied. Finalize is also reached when
+        # replan budget is exhausted; a leftover non-null final_answer from an
+        # unsatisfied progress step must not be returned as the user answer.
+        if (
+            progress
+            and progress.is_request_satisfied
+            and progress.final_answer
+        ):
             return {"final_answer": progress.final_answer}
         prompt = FINAL_ANSWER_PROMPT.format(
             task=state["task"],

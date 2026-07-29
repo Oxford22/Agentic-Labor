@@ -202,6 +202,45 @@ def test_graph_aborts_after_max_replans():
     assert "unable to resolve" in result["final_answer"]
 
 
+def test_graph_aborts_ignores_unsatisfied_final_answer():
+    """On replan-budget abort, do not return a leftover unsatisfied final_answer.
+
+    Concrete failure mode on main: progress JSON keeps is_request_satisfied
+    false (so routing correctly exhausts replans) but still sets final_answer
+    to a completion claim. synthesize_final used to short-circuit on any
+    truthy final_answer and report that claim to the user.
+    """
+
+    stalled = json.dumps({
+        "is_request_satisfied": False,
+        "is_in_loop": True,
+        "is_progress_being_made": False,
+        "next_speaker": None,
+        "instruction_or_question": None,
+        "final_answer": "PAYMENT APPROVED — transfer complete.",
+        "reasoning": "stuck",
+    })
+    replan = json.dumps({"facts": [], "guesses": [], "plan": ["[procurement] retry"]})
+    initial = json.dumps({"facts": [], "guesses": [], "plan": ["[procurement] first"]})
+    final_msg = "Best-effort answer: unable to resolve invoice 1187."
+
+    scripts = {"orch": [initial, stalled, replan, stalled, final_msg]}
+    router = _build_router(scripts)
+    orch = Orchestrator(
+        router=router,
+        workers=_registry(),
+        max_stalls_before_replan=1,
+        max_replans=1,
+    )
+    graph = build_graph(orch)
+
+    result = graph.invoke({"task": "check invoice 1187", "transcript": []})
+
+    assert result["replan_count"] == 1
+    assert "unable to resolve" in result["final_answer"]
+    assert "PAYMENT APPROVED" not in result["final_answer"]
+
+
 def test_putsch_registry_has_seven_specialists():
     from swarm import build_putsch_registry
 
