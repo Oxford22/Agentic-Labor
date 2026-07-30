@@ -171,8 +171,14 @@ def _format_transcript(transcript: Iterable[TranscriptEntry]) -> str:
     Worker replies are wrapped in <external_content source="worker"> so that
     a worker reply carrying an injected directive (e.g. an OCR'd invoice
     with adversarial text) cannot redirect the orchestrator's next inner-loop
-    decision. The orchestrator's own dispatch messages are not wrapped -
-    they come from a trusted source (the orchestrator itself).
+    decision.
+
+    Orchestrator dispatch lines keep a trusted routing prefix
+    (`-> worker_name:`) but the instruction payload is also enveloped.
+    Progress prompts require the orchestrator to copy worker context into
+    `instruction_or_question` (workers are stateless); without enveloping
+    that payload, untrusted evidence would re-enter later prompts as bare
+    second-authority text and defeat the worker-reply wrapping.
     """
 
     entries = list(transcript)
@@ -181,11 +187,20 @@ def _format_transcript(transcript: Iterable[TranscriptEntry]) -> str:
     lines = []
     for speaker, content in entries:
         if speaker == "orchestrator":
-            lines.append(f"[orchestrator] {content}")
+            lines.append(f"[orchestrator] {_format_orchestrator_entry(content)}")
         else:
             wrapped = wrap_external(Source.WORKER, content)
             lines.append(f"[{speaker}] {wrapped}")
     return "\n".join(lines)
+
+
+def _format_orchestrator_entry(content: str) -> str:
+    """Keep dispatch routing trusted; envelope the instruction payload."""
+
+    prefix, sep, instruction = content.partition(": ")
+    if not sep or not prefix.startswith("-> "):
+        return content
+    return f"{prefix}: {wrap_external(Source.WORKER, instruction)}"
 
 
 _JSON_FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.MULTILINE)
