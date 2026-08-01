@@ -80,8 +80,9 @@ class Orchestrator:
         prompt = TASK_LEDGER_REPLAN_PROMPT.format(
             task=state["task"],
             worker_manifest=self.workers.manifest(),
-            current_facts="\n".join(current.facts) if current else "(none)",
-            current_plan="\n".join(current.plan) if current else "(none)",
+            current_facts=_bullet_or_none(current.facts if current else None),
+            current_guesses=_bullet_or_none(current.guesses if current else None),
+            current_plan=_bullet_or_none(current.plan if current else None),
             transcript=_format_transcript(state.get("transcript", [])),
         )
         data = self._ask_json(prompt)
@@ -100,7 +101,9 @@ class Orchestrator:
         prompt = PROGRESS_LEDGER_PROMPT.format(
             task=state["task"],
             worker_manifest=self.workers.manifest(),
-            plan="\n".join(ledger.plan),
+            facts=_bullet_or_none(ledger.facts),
+            guesses=_bullet_or_none(ledger.guesses),
+            plan=_bullet_or_none(ledger.plan),
             transcript=_format_transcript(state.get("transcript", [])),
         )
         data = self._ask_json(prompt)
@@ -163,6 +166,14 @@ class Orchestrator:
         if state.get("replan_count", 0) >= self.max_replans:
             return "finalize"
         return "replan"
+
+
+def _bullet_or_none(items: Iterable[str] | None) -> str:
+    """Join ledger list fields for prompt inclusion; empty means '(none)'."""
+
+    if not items:
+        return "(none)"
+    return "\n".join(items)
 
 
 def _format_transcript(transcript: Iterable[TranscriptEntry]) -> str:

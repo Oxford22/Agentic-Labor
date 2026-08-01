@@ -62,6 +62,72 @@ def test_progress_resets_stall_on_progress(orchestrator_factory):
     assert out["progress_ledger"].next_speaker == "procurement"
 
 
+def test_progress_prompt_includes_task_ledger_facts_and_guesses(orchestrator_factory):
+    """Inner-loop decisions must see the full Task Ledger.
+
+    Magentic-One's progress step considers facts and educated guesses, not
+    only the plan. Omitting them lets the orchestrator satisfy a payment
+    task after a PO match while forgetting a recorded IBAN hold.
+    """
+
+    orch = orchestrator_factory({"orch": [json.dumps(_progress())]})
+    hold = "IBAN differs from DATEV master data; do not approve payment"
+    fraud_guess = "Invoice IBAN may be attacker-controlled"
+    orch.update_progress_ledger({
+        "task": "check invoice 1187 before payment",
+        "task_ledger": TaskLedger(
+            task="check invoice 1187 before payment",
+            facts=[hold, "PO 4500017722 totals match"],
+            guesses=[fraud_guess],
+            plan=["[finance] propose DATEV booking only after IBAN revalidation"],
+        ),
+        "stall_count": 0,
+        "transcript": [],
+    })
+
+    orch_stub = orch.router.for_role("orchestrator")
+    sent = orch_stub.received[-1][-1]["content"]
+    assert "FACTS:" in sent
+    assert hold in sent
+    assert "GUESSES:" in sent
+    assert fraud_guess in sent
+    assert "PLAN:" in sent
+    assert "[finance] propose DATEV booking only after IBAN revalidation" in sent
+
+
+def test_replan_prompt_includes_current_guesses(orchestrator_factory):
+    """Outer-loop replan must not drop unresolved guesses from the ledger."""
+
+    orch = orchestrator_factory({
+        "orch": [json.dumps({
+            "facts": ["learned X"],
+            "guesses": ["still unresolved"],
+            "plan": ["[finance] try a different angle"],
+        })],
+    })
+    caution = "Possible IBAN fraud; require dual control before payment"
+    orch.replan_task_ledger({
+        "task": "pay invoice",
+        "task_ledger": TaskLedger(
+            task="pay invoice",
+            revision=0,
+            facts=["invoice 1187 exists"],
+            guesses=[caution],
+            plan=["[procurement] old"],
+        ),
+        "stall_count": 2,
+        "replan_count": 0,
+        "transcript": [("procurement", "no result")],
+    })
+
+    orch_stub = orch.router.for_role("orchestrator")
+    sent = orch_stub.received[-1][-1]["content"]
+    assert "CURRENT GUESSES:" in sent
+    assert caution in sent
+    assert "CURRENT FACTS:" in sent
+    assert "invoice 1187 exists" in sent
+
+
 def test_progress_increments_stall_when_looping(orchestrator_factory):
     orch = orchestrator_factory({
         "orch": [json.dumps(_progress(is_in_loop=True, is_progress_being_made=False))],
