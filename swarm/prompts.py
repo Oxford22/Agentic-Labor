@@ -40,6 +40,9 @@ AVAILABLE WORKERS:
 CURRENT FACTS:
 {current_facts}
 
+CURRENT GUESSES:
+{current_guesses}
+
 CURRENT PLAN:
 {current_plan}
 
@@ -49,6 +52,8 @@ CONVERSATION SO FAR:
 Produce a JSON object with exactly these keys:
   "facts"  : list of strings  - updated, including anything learned since
   "guesses": list of strings  - what you now suspect but have not confirmed
+                                (revise prior guesses; do not drop unresolved
+                                 cautionary assumptions without cause)
   "plan"   : list of strings  - new ordered steps. Do not repeat the failing
                                 approach verbatim; change angle of attack.
                                 Begin each step with the worker name in
@@ -65,6 +70,12 @@ TASK:
 
 WORKERS:
 {worker_manifest}
+
+FACTS:
+{facts}
+
+GUESSES:
+{guesses}
 
 PLAN:
 {plan}
