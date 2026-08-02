@@ -135,8 +135,12 @@ class Orchestrator:
         progress = state.get("progress_ledger")
         if progress and progress.final_answer:
             return {"final_answer": progress.final_answer}
+        ledger = state.get("task_ledger")
         prompt = FINAL_ANSWER_PROMPT.format(
             task=state["task"],
+            facts=_bullet_or_none(ledger.facts if ledger else None),
+            guesses=_bullet_or_none(ledger.guesses if ledger else None),
+            plan=_bullet_or_none(ledger.plan if ledger else None),
             transcript=_format_transcript(state.get("transcript", [])),
         )
         answer = self._model().invoke([
@@ -163,6 +167,14 @@ class Orchestrator:
         if state.get("replan_count", 0) >= self.max_replans:
             return "finalize"
         return "replan"
+
+
+def _bullet_or_none(items: Iterable[str] | None) -> str:
+    """Join ledger list fields for prompt inclusion; empty means '(none)'."""
+
+    if not items:
+        return "(none)"
+    return "\n".join(items)
 
 
 def _format_transcript(transcript: Iterable[TranscriptEntry]) -> str:

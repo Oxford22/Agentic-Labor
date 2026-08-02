@@ -98,10 +98,20 @@ Return ONLY the JSON object.
 
 FINAL_ANSWER_PROMPT = """\
 You are the Orchestrator. Synthesize a final answer for the user from the
-conversation.
+conversation and the Task Ledger. Respect recorded facts and unresolved
+guesses (for example payment holds); do not contradict them.
 
 TASK:
 {task}
+
+FACTS:
+{facts}
+
+GUESSES:
+{guesses}
+
+PLAN:
+{plan}
 
 CONVERSATION:
 {transcript}
