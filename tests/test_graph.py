@@ -202,6 +202,72 @@ def test_graph_aborts_after_max_replans():
     assert "unable to resolve" in result["final_answer"]
 
 
+def test_graph_abort_synthesis_receives_task_ledger_facts():
+    """On replan-budget abort, the synthesizer must see ledger holds.
+
+    Concrete failure mode on main: init records an IBAN hold in facts; workers
+    confirm a PO match; stalls exhaust replans; synthesize_final prompted with
+    only task+transcript, so the hold never reaches the model.
+    """
+
+    hold = "IBAN differs from DATEV master data; do not approve payment"
+    stalled = json.dumps({
+        "is_request_satisfied": False,
+        "is_in_loop": True,
+        "is_progress_being_made": False,
+        "next_speaker": None,
+        "instruction_or_question": None,
+        "final_answer": None,
+        "reasoning": "stuck on IBAN",
+    })
+    scripts = {
+        "orch": [
+            json.dumps({
+                "facts": [hold],
+                "guesses": ["Invoice IBAN may be attacker-controlled"],
+                "plan": ["[procurement] confirm PO match"],
+            }),
+            json.dumps({
+                "is_request_satisfied": False,
+                "is_in_loop": False,
+                "is_progress_being_made": True,
+                "next_speaker": "procurement",
+                "instruction_or_question": "Confirm PO totals.",
+                "final_answer": None,
+                "reasoning": "first step",
+            }),
+            stalled,
+            json.dumps({
+                "facts": [hold, "PO totals match"],
+                "guesses": ["Invoice IBAN may be attacker-controlled"],
+                "plan": ["[finance] escalate IBAN mismatch"],
+            }),
+            stalled,
+            "Hold payment; IBAN requires dual-control revalidation.",
+        ],
+        "proc": ["PO 4500017722 totals match invoice 1187."],
+    }
+    router = _build_router(scripts)
+    orch = Orchestrator(
+        router=router,
+        workers=_registry(),
+        max_stalls_before_replan=1,
+        max_replans=1,
+    )
+    graph = build_graph(orch)
+
+    result = graph.invoke({"task": "check invoice 1187 before payment", "transcript": []})
+
+    assert result["replan_count"] == 1
+    assert hold in result["task_ledger"].facts
+    orch_stub: StubModel = router.for_role("orchestrator")  # type: ignore[assignment]
+    synth_prompt = orch_stub.received[-1][-1]["content"]
+    assert "FACTS:" in synth_prompt
+    assert hold in synth_prompt
+    assert "GUESSES:" in synth_prompt
+    assert "Hold payment" in result["final_answer"]
+
+
 def test_putsch_registry_has_seven_specialists():
     from swarm import build_putsch_registry
 

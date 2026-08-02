@@ -235,3 +235,50 @@ def test_synthesize_final_falls_back_to_model_when_missing(orchestrator_factory)
         "transcript": [("procurement", "ok")],
     })
     assert out["final_answer"] == "A short synthesized answer."
+
+
+def test_synthesize_final_prompt_includes_task_ledger_facts_and_guesses(
+    orchestrator_factory,
+):
+    """Abort-path synthesis must see the Task Ledger, not only the transcript.
+
+    Replan-budget exhaustion routes to finalize while is_request_satisfied is
+    still false. If FACTS/GUESSES are omitted, a PO-match transcript can drive
+    a payment approval that contradicts a recorded IBAN hold.
+    """
+
+    hold = "IBAN differs from DATEV master data; do not approve payment"
+    fraud_guess = "Invoice IBAN may be attacker-controlled"
+    orch = orchestrator_factory({
+        "orch": ["Hold payment pending dual-control IBAN revalidation."],
+    })
+    orch.synthesize_final({
+        "task": "check invoice 1187 before payment",
+        "task_ledger": TaskLedger(
+            task="check invoice 1187 before payment",
+            facts=[hold, "PO 4500017722 totals match"],
+            guesses=[fraud_guess],
+            plan=["[finance] propose DATEV booking only after IBAN revalidation"],
+        ),
+        "progress_ledger": ProgressLedger(
+            is_request_satisfied=False,
+            is_in_loop=True,
+            is_progress_being_made=False,
+            next_speaker=None,
+            instruction_or_question=None,
+            final_answer=None,
+            reasoning="stalled",
+        ),
+        "transcript": [
+            ("procurement", "PO 4500017722 totals match invoice 1187."),
+        ],
+    })
+
+    orch_stub = orch.router.for_role("orchestrator")
+    sent = orch_stub.received[-1][-1]["content"]
+    assert "FACTS:" in sent
+    assert hold in sent
+    assert "GUESSES:" in sent
+    assert fraud_guess in sent
+    assert "PLAN:" in sent
+    assert "PO 4500017722 totals match invoice 1187." in sent
