@@ -18,7 +18,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
-from typing import Iterable
+from typing import Iterable, Optional
 
 from trust import ORCHESTRATOR_HEADER, Source, wrap_external
 
@@ -58,6 +58,32 @@ class Orchestrator:
             {"role": "user", "content": prompt},
         ])
         return _coerce_json(raw)
+
+    def _resolve_worker_name(self, speaker: Optional[str]) -> Optional[str]:
+        """Map a progress-ledger speaker string onto a registered worker.
+
+        Task-ledger plans require steps like ``[procurement] ...``, and models
+        often echo that bracketed form (or add whitespace / capitalization)
+        into ``next_speaker``. Exact registry lookup then fails, the graph
+        burns its replan budget without ever dispatching, and the run aborts
+        with no specialist work. Normalize the common variants before
+        routing or invoking.
+        """
+
+        if speaker is None:
+            return None
+        name = speaker.strip()
+        if len(name) >= 2 and name.startswith("[") and name.endswith("]"):
+            name = name[1:-1].strip()
+        if not name:
+            return None
+        if self.workers.has(name):
+            return name
+        lowered = name.lower()
+        for registered in self.workers.names():
+            if registered.lower() == lowered:
+                return registered
+        return None
 
     # ----- outer loop -----
 
@@ -117,9 +143,10 @@ class Orchestrator:
 
     def dispatch_worker(self, state: SwarmState) -> dict:
         progress = state["progress_ledger"]
-        if not progress.next_speaker or not progress.instruction_or_question:
+        worker_name = self._resolve_worker_name(progress.next_speaker)
+        if not worker_name or not progress.instruction_or_question:
             return {}
-        worker = self.workers.get(progress.next_speaker)
+        worker = self.workers.get(worker_name)
         reply = worker.invoke(self.router, progress.instruction_or_question)
         transcript = list(state.get("transcript", []))
         transcript.append((
@@ -153,9 +180,7 @@ class Orchestrator:
             return "finalize"
 
         stalled = state.get("stall_count", 0) >= self.max_stalls_before_replan
-        has_valid_speaker = bool(
-            progress.next_speaker and self.workers.has(progress.next_speaker)
-        )
+        has_valid_speaker = self._resolve_worker_name(progress.next_speaker) is not None
         if not stalled and has_valid_speaker:
             return "dispatch"
         # Either stalled or no usable next speaker - try a replan, unless the
