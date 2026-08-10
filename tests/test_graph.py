@@ -202,6 +202,53 @@ def test_graph_aborts_after_max_replans():
     assert "unable to resolve" in result["final_answer"]
 
 
+def test_graph_dispatches_when_next_speaker_uses_plan_brackets():
+    """Bracketed next_speaker must dispatch, not burn the replan budget.
+
+    Before the fix, ``"[procurement]"`` failed ``workers.has`` on every
+    progress turn, so the graph replanned until abort with an empty
+    transcript — even though the instruction named a real specialist.
+    """
+
+    scripts = {
+        "orch": [
+            json.dumps({
+                "facts": ["IBAN differs from DATEV; do not approve payment"],
+                "guesses": [],
+                "plan": ["[procurement] verify PO match"],
+            }),
+            json.dumps({
+                "is_request_satisfied": False,
+                "is_in_loop": False,
+                "is_progress_being_made": True,
+                "next_speaker": "[procurement]",
+                "instruction_or_question": "Pull PO 4500017722.",
+                "final_answer": None,
+                "reasoning": "echoed plan syntax",
+            }),
+            json.dumps({
+                "is_request_satisfied": True,
+                "is_in_loop": False,
+                "is_progress_being_made": True,
+                "next_speaker": None,
+                "instruction_or_question": None,
+                "final_answer": "PO matches; hold payment pending IBAN revalidation.",
+                "reasoning": "specialist replied",
+            }),
+        ],
+        "proc": ["PO 4500017722 verified; total matches invoice 1187."],
+    }
+    router = _build_router(scripts)
+    orch = Orchestrator(router=router, workers=_registry())
+    graph = build_graph(orch)
+
+    result = graph.invoke({"task": "check invoice 1187 before payment", "transcript": []})
+
+    assert result["replan_count"] == 0
+    assert any(speaker == "procurement" for speaker, _ in result["transcript"])
+    assert "hold payment" in result["final_answer"].lower()
+
+
 def test_putsch_registry_has_seven_specialists():
     from swarm import build_putsch_registry
 

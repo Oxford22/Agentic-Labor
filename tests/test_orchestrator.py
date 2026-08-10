@@ -212,6 +212,53 @@ def test_route_to_replan_when_speaker_unknown(orchestrator_factory):
     assert orch.route_after_progress(state) == "replan"
 
 
+def test_route_accepts_bracketed_next_speaker(orchestrator_factory):
+    """Plan syntax is ``[worker] step``; models often echo that into next_speaker."""
+
+    orch = orchestrator_factory({})
+    state = {
+        "progress_ledger": ProgressLedger(**_progress(next_speaker="[procurement]")),
+        "stall_count": 0,
+        "replan_count": 0,
+    }
+    assert orch.route_after_progress(state) == "dispatch"
+
+
+def test_route_accepts_padded_and_cased_next_speaker(orchestrator_factory):
+    orch = orchestrator_factory({})
+    for speaker in (" procurement ", "Procurement", "PROCUREMENT"):
+        state = {
+            "progress_ledger": ProgressLedger(**_progress(next_speaker=speaker)),
+            "stall_count": 0,
+            "replan_count": 0,
+        }
+        assert orch.route_after_progress(state) == "dispatch", speaker
+
+
+def test_dispatch_resolves_bracketed_next_speaker(orchestrator_factory):
+    orch = orchestrator_factory({
+        "proc": ["PO 4500017722 verified."],
+    })
+    progress = ProgressLedger(
+        is_request_satisfied=False,
+        is_in_loop=False,
+        is_progress_being_made=True,
+        next_speaker="[procurement]",
+        instruction_or_question="Pull PO 4500017722.",
+        reasoning="",
+    )
+    out = orch.dispatch_worker({
+        "task": "x",
+        "progress_ledger": progress,
+        "transcript": [],
+    })
+    assert out["transcript"][0] == (
+        "orchestrator",
+        "-> procurement: Pull PO 4500017722.",
+    )
+    assert out["transcript"][1] == ("procurement", "PO 4500017722 verified.")
+
+
 def test_synthesize_final_uses_progress_answer_when_present(orchestrator_factory):
     orch = orchestrator_factory({})
     progress = ProgressLedger(
