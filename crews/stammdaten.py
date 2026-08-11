@@ -16,7 +16,7 @@ stored IBAN as-is and trusts the caller to revalidate.
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from trust import Source, wrap_external
 
@@ -38,21 +38,53 @@ class StammdatenCrew(Crew):
         return self._name
 
     def run(self, task: str, context: Optional[Dict[str, Any]] = None) -> CrewOutput:
-        match = _VAT_ID_RE.search(task)
-        if not match:
+        # Tasks often mention more than one USt-IdNr. (customer, carrier,
+        # Lieferant). Taking only the first match falsely reports "not found"
+        # or returns the wrong IBAN when an earlier ID is not the vendor.
+        candidates = _VAT_ID_RE.findall(task)
+        if not candidates:
             return CrewOutput(
                 summary="No vendor identifier (USt-IdNr.) found in the task.",
-                data={"vendor_id": None, "found": False},
+                data={"vendor_id": None, "found": False, "candidates": []},
             )
 
-        vendor_id = match.group(1)
-        record = self._vendors.get(vendor_id)
-        if not record:
+        hits: List[Tuple[str, Dict[str, Any]]] = []
+        seen = set()
+        for vendor_id in candidates:
+            if vendor_id in seen:
+                continue
+            seen.add(vendor_id)
+            record = self._vendors.get(vendor_id)
+            if record is not None:
+                hits.append((vendor_id, record))
+
+        if not hits:
+            tried = ", ".join(dict.fromkeys(candidates))
             return CrewOutput(
-                summary=f"Vendor {vendor_id} not found in master data.",
-                data={"vendor_id": vendor_id, "found": False},
+                summary=f"Vendor not found in master data (tried: {tried}).",
+                data={
+                    "vendor_id": candidates[0],
+                    "found": False,
+                    "candidates": list(dict.fromkeys(candidates)),
+                },
             )
 
+        if len(hits) > 1:
+            ids = ", ".join(vid for vid, _ in hits)
+            return CrewOutput(
+                summary=(
+                    f"Multiple vendor identifiers matched master data ({ids}). "
+                    "Refusing to choose an IBAN; disambiguate the Lieferant USt-IdNr."
+                ),
+                data={
+                    "vendor_id": None,
+                    "found": False,
+                    "ambiguous": True,
+                    "candidates": [vid for vid, _ in hits],
+                },
+            )
+
+        vendor_id, record = hits[0]
         wrapped_name = wrap_external(Source.DATEV, str(record.get("name", "")))
         wrapped_iban = wrap_external(Source.DATEV, str(record.get("iban", "")))
         summary = (
@@ -62,5 +94,10 @@ class StammdatenCrew(Crew):
         )
         return CrewOutput(
             summary=summary,
-            data={"vendor_id": vendor_id, "found": True, "record": dict(record)},
+            data={
+                "vendor_id": vendor_id,
+                "found": True,
+                "record": dict(record),
+                "candidates": list(dict.fromkeys(candidates)),
+            },
         )

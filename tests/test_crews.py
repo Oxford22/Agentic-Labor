@@ -86,6 +86,51 @@ def test_stammdaten_returns_not_found_for_unknown_vendor():
     assert out.data["vendor_id"] == "DE999999"
 
 
+def test_stammdaten_skips_leading_non_vendor_vat_ids():
+    """AP tasks often cite a customer (or other) USt-IdNr. before the Lieferant.
+
+    Using only re.search's first match reported 'not found' even when the
+    real supplier id appeared later, so the pipeline never surfaced the
+    vendor IBAN to the swarm.
+    """
+
+    crew = StammdatenCrew(vendors={
+        "DE842791": {
+            "name": "MusterLieferant GmbH",
+            "iban": "DE89 3704 0044 0532 0130 00",
+        },
+    })
+    out = crew.run(
+        task=(
+            "Kunde DE999888777, Lieferant DE842791. "
+            "Vor Zahlung Stammdaten-IBAN pruefen."
+        )
+    )
+
+    assert out.data["found"] is True
+    assert out.data["vendor_id"] == "DE842791"
+    assert "MusterLieferant GmbH" in out.summary
+    assert "DE89 3704" in out.summary
+    assert out.data["candidates"] == ["DE999888777", "DE842791"]
+
+
+def test_stammdaten_refuses_ambiguous_multi_vendor_hits():
+    """When several cited IDs exist in master data, do not guess an IBAN."""
+
+    crew = StammdatenCrew(vendors={
+        "DE111222": {"name": "Alpha", "iban": "DE00 ALPHA"},
+        "DE842791": {"name": "Beta", "iban": "DE00 BETA"},
+    })
+    out = crew.run(task="compare DE111222 against DE842791 before payment")
+
+    assert out.data["found"] is False
+    assert out.data.get("ambiguous") is True
+    assert out.data["candidates"] == ["DE111222", "DE842791"]
+    assert "DE00 ALPHA" not in out.summary
+    assert "DE00 BETA" not in out.summary
+    assert "disambiguate" in out.summary.lower()
+
+
 def test_stammdaten_wraps_record_fields_in_envelope():
     crew = StammdatenCrew(vendors={
         "DE842791": {
