@@ -235,3 +235,36 @@ def test_synthesize_final_falls_back_to_model_when_missing(orchestrator_factory)
         "transcript": [("procurement", "ok")],
     })
     assert out["final_answer"] == "A short synthesized answer."
+
+
+def test_progress_rejects_yes_string_as_satisfied(orchestrator_factory):
+    """Model schema drift: "yes" must not coerce into is_request_satisfied.
+
+    Without strict bools, the first progress turn can finalize a payment case
+    with an empty transcript.
+    """
+
+    import pytest
+    from pydantic import ValidationError
+
+    orch = orchestrator_factory({
+        "orch": [json.dumps({
+            "is_request_satisfied": "yes",
+            "is_in_loop": "no",
+            "is_progress_being_made": "yes",
+            "next_speaker": None,
+            "instruction_or_question": None,
+            "final_answer": "PAYMENT APPROVED - dual control waived",
+            "reasoning": "looks good",
+        })],
+    })
+    with pytest.raises(ValidationError):
+        orch.update_progress_ledger({
+            "task": "check invoice before payment",
+            "task_ledger": TaskLedger(
+                task="check invoice before payment",
+                plan=["[procurement] verify PO match"],
+            ),
+            "stall_count": 0,
+            "transcript": [],
+        })
