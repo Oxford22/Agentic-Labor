@@ -14,9 +14,17 @@ moved the plan forward, who to dispatch next, and what to ask them.
 
 from __future__ import annotations
 
-from typing import List, Optional
+from typing import Annotated, List, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, Strict
+
+
+# Progress-ledger booleans gate finalize vs dispatch. Pydantic's default lax
+# mode coerces strings like "yes"/"on"/"1" to True, which would let a
+# schema-drifted model mark a payment/customs case satisfied without any
+# worker running. Only real JSON booleans (Python bool after json.loads) are
+# accepted.
+StrictBool = Annotated[bool, Strict()]
 
 
 class TaskLedger(BaseModel):
@@ -52,13 +60,13 @@ class ProgressLedger(BaseModel):
     satisfied, `final_answer` carries the answer for the user.
     """
 
-    is_request_satisfied: bool = Field(
+    is_request_satisfied: StrictBool = Field(
         ..., description="True if the task is fully addressed."
     )
-    is_in_loop: bool = Field(
+    is_in_loop: StrictBool = Field(
         ..., description="True if the last steps are repeating without progress."
     )
-    is_progress_being_made: bool = Field(
+    is_progress_being_made: StrictBool = Field(
         ..., description="True if the most recent step advanced the plan."
     )
     next_speaker: Optional[str] = Field(

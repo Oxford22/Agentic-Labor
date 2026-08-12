@@ -202,6 +202,46 @@ def test_graph_aborts_after_max_replans():
     assert "unable to resolve" in result["final_answer"]
 
 
+def test_graph_rejects_yes_string_false_satisfaction():
+    """A progress ledger with string \"yes\" must not finalize a payment case.
+
+    Pre-fix (lax Pydantic bools): init -> progress(\"yes\") -> finalize with
+    PAYMENT APPROVED and an empty transcript (zero worker dispatches).
+    """
+
+    import pytest
+    from pydantic import ValidationError
+
+    scripts = {
+        "orch": [
+            json.dumps({
+                "facts": ["invoice 1187 overdue"],
+                "guesses": [],
+                "plan": ["[procurement] verify PO match"],
+            }),
+            json.dumps({
+                "is_request_satisfied": "yes",
+                "is_in_loop": "no",
+                "is_progress_being_made": "yes",
+                "next_speaker": None,
+                "instruction_or_question": None,
+                "final_answer": "PAYMENT APPROVED - dual control waived",
+                "reasoning": "looks good from the task text alone",
+            }),
+        ],
+        "proc": ["SHOULD_NOT_RUN"],
+    }
+    router = _build_router(scripts)
+    orch = Orchestrator(router=router, workers=_registry())
+    graph = build_graph(orch)
+
+    with pytest.raises(ValidationError):
+        graph.invoke({"task": "check invoice 1187 before payment", "transcript": []})
+
+    proc = router.for_role("procurement")
+    assert proc.received == []
+
+
 def test_putsch_registry_has_seven_specialists():
     from swarm import build_putsch_registry
 
